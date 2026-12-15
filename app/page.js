@@ -2,166 +2,888 @@
 import { useEffect, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 
-const sb = typeof window === "undefined" ? null : createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY);
-const SUBJECTS = { JEE: "Physics, Chemistry, Maths", NEET: "Physics, Chemistry, Biology", UPSC: "History, Geography, Polity, Economy, Environment, Science and Tech, CSAT", CUET: "English, General Test", "MHT-CET": "Physics, Chemistry, Maths" };
+const sb =
+  typeof window === "undefined"
+    ? null
+    : createClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL,
+        process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+      );
+
+const STREAMS = {
+  JEE: ["Physics", "Chemistry", "Maths"],
+  NEET: ["Physics", "Chemistry", "Biology"],
+  "MHT-CET": ["Physics", "Chemistry", "Maths"],
+  CUET: ["English", "General Test", "Domain Subject"],
+  UPSC: ["History", "Geography", "Polity", "Economy", "Environment", "Science & Tech", "CSAT"]
+};
+
 const LEVELS = ["Class 11", "Class 12", "Dropper", "Graduate"];
-const TABS = { home: "Home", route: "Route", doubt: "Doubts", support: "दिल की बात" };
-const localDay = () => new Date().toLocaleDateString("en-CA");
+const DAILY_HOURS = [1, 1.5, 2, 3, 4];
+const TABS = {
+  planner: "Backlog Planner",
+  plan: "My Study Plan",
+  doubt: "Doubt Solver",
+  support: "AI Mentor"
+};
+
+const localDay = (offsetDays = 0) => {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return d.toLocaleDateString("en-CA");
+};
+
+function calcAvailableHours(startStr, endStr, dailyHours, examFrom, examTo, duringExam) {
+  if (!startStr || !endStr || endStr <= startStr) return { studyDays: 0, totalHours: 0 };
+  const start = new Date(startStr + "T00:00:00");
+  const end = new Date(endStr + "T00:00:00");
+  let studyDays = 0;
+  let totalHours = 0;
+
+  for (let cur = new Date(start); cur <= end; cur.setDate(cur.getDate() + 1)) {
+    if (cur.getDay() === 0) continue; // Sunday reserved for timed test & revision
+    const iso = cur.toLocaleDateString("en-CA");
+    const inSchoolExam = examFrom && examTo && iso >= examFrom && iso <= examTo;
+    if (inSchoolExam && duringExam === "no_backlog") continue;
+    studyDays += 1;
+    totalHours += inSchoolExam && duringExam === "half_time" ? dailyHours * 0.5 : dailyHours;
+  }
+  return { studyDays, totalHours: Math.round(totalHours) };
+}
 
 async function api(action, body = {}) {
   const { data } = await sb.auth.getSession();
   const r = await fetch("/api/" + action, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: "Bearer " + data.session?.access_token },
+    headers: {
+      "content-type": "application/json",
+      authorization: "Bearer " + data.session?.access_token
+    },
     body: JSON.stringify(body)
   });
   const json = await r.json();
-  if (!r.ok) throw new Error(json.error);
+  if (!r.ok) throw new Error(json.error || "Request failed");
   return json;
 }
 
 export default function Page() {
   const [session, setSession] = useState(undefined);
   const [me, setMe] = useState(undefined);
-  const [tab, setTab] = useState("home");
+  const [tab, setTab] = useState("planner");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function run(job) {
     setBusy(true);
     setMsg("");
-    try { await job(); } catch (e) { setMsg(e.message); }
+    try {
+      await job();
+    } catch (e) {
+      setMsg(e.message || "Something went wrong.");
+    }
     setBusy(false);
   }
-  const load = async () => setMe((await api("me")).me);
+
+  const load = async () => {
+    const res = await api("me");
+    setMe(res.me);
+    if (res.me?.plan?.weeks?.length) {
+      setTab(prev => (prev === "planner" ? "plan" : prev));
+    }
+  };
 
   useEffect(() => {
     const { data } = sb.auth.onAuthStateChange((_, next) => setSession(next));
     return () => data.subscription.unsubscribe();
   }, []);
-  useEffect(() => { if (session) run(load); }, [session?.user.id]);
 
-  if (session === null) return (
-    <main className="sky">
-      <p className="big">✈</p>
-      <h1>Exam तक की उड़ान</h1>
-      <p>Backlog साफ़ करें, doubts पूछें, मन हल्का करें।</p>
-      <button onClick={() => sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.origin } })}>Google से शुरू करें</button>
-    </main>
-  );
-  const toast = (busy || msg) && <p className="toast" role="status">{busy ? "एक पल…" : msg}</p>;
-  if (!session || me === undefined) return <main>{toast}</main>;
-  const shared = { me, run, busy, load };
-  if (!me) return <main><Join {...shared} />{toast}</main>;
+  useEffect(() => {
+    if (session) run(load);
+  }, [session?.user.id]);
 
-  return (
-    <main>
-      <nav>
-        {Object.entries(TABS).map(([key, name]) => <button key={key} className={tab === key ? "on" : ""} onClick={() => setTab(key)}>{name}</button>)}
-      </nav>
-      <div hidden={tab !== "home"}><Home {...shared} setMe={setMe} go={setTab} /></div>
-      <div hidden={tab !== "route"}><Route {...shared} done={() => setTab("home")} /></div>
-      <div hidden={tab !== "doubt"}><Chat {...shared} mode="doubt" /></div>
-      <div hidden={tab !== "support"}><Chat {...shared} mode="support" /></div>
-      {toast}
-    </main>
-  );
-}
+  if (session === null) {
+    return (
+      <div className="landing">
+        <div className="landing-box">
+          <div className="brand-pill">ExamPilot · AI Study Companion</div>
+          <h1>Clear Your Backlog Without Falling Behind</h1>
+          <p>
+            Built for JEE, NEET, MHT-CET, CUET & UPSC aspirants. Map your missed chapters, get a
+            realistic week-by-week schedule, and solve doubts anytime.
+          </p>
+          <div className="feature-list">
+            <div>✓ Chapter-by-chapter backlog tracker with priority tags</div>
+            <div>✓ Realistic Monday–Saturday study & Sunday test planner</div>
+            <div>✓ Step-by-step AI Doubt Solver (text + photo) & Stress Mentor</div>
+          </div>
+          <button
+            className="btn-primary"
+            style={{ width: "100%", padding: "13px 20px", fontSize: "16px" }}
+            onClick={() =>
+              sb.auth.signInWithOAuth({
+                provider: "google",
+                options: { redirectTo: location.origin }
+              })
+            }
+          >
+            Continue with Google
+          </button>
+        </div>
+      </div>
+    );
+  }
 
-function Join({ run, busy, load }) {
-  const [form, setForm] = useState({ exam: "JEE", level: "Class 12", dob: "", parent: "", consent: false });
-  const field = key => ({ value: form[key], onChange: e => setForm({ ...form, [key]: e.target.value }) });
-  return (
-    <div className="card">
-      <h1>उड़ान से पहले</h1>
-      <label>Exam<input list="exams" {...field("exam")} /></label>
-      <datalist id="exams">{Object.keys(SUBJECTS).map(x => <option key={x} value={x} />)}</datalist>
-      <label>Class<select {...field("level")}>{LEVELS.map(x => <option key={x}>{x}</option>)}</select></label>
-      <label>जन्मतारीख<input type="date" {...field("dob")} /></label>
-      <p>18 से कम? यह हिस्सा parent या guardian भरें।</p>
-      <input type="email" placeholder="Parent का email" {...field("parent")} />
-      <label><input type="checkbox" checked={form.consent} onChange={e => setForm({ ...form, consent: e.target.checked })} />मैं parent/guardian हूँ और सहमत हूँ</label>
-      <button disabled={busy} onClick={() => run(async () => { await api("join", form); await load(); })}>शुरू करें</button>
+  const toast = (busy || msg) && (
+    <div className="toast" role="status">
+      {busy ? "Working on it..." : msg}
     </div>
   );
-}
 
-function Home({ me, setMe, run, go }) {
-  const left = me.exam_date ? Math.max(0, Math.ceil((new Date(me.exam_date) - Date.now()) / 86400000)) : null;
-  const days = me.plan?.days || [];
-  const tasks = days.flatMap(d => d.tasks);
-  const tick = (d, t, value) => {
-    const plan = structuredClone(me.plan);
-    plan.days[d].tasks[t].done = value;
-    setMe({ ...me, plan });
-    run(() => api("tick", { d, t, done: value }));
-  };
-  const dayList = (day, d) => (
-    <div className="card" key={d}>
-      <h2>{day.date === localDay() ? "आज के काम" : day.date}</h2>
-      {day.tasks.map((task, t) => <label key={t}><input type="checkbox" checked={task.done} onChange={e => tick(d, t, e.target.checked)} />{task.text}</label>)}
-    </div>
-  );
+  if (!session || me === undefined) {
+    return (
+      <div className="container">
+        <p className="hint">Loading your workspace...</p>
+        {toast}
+      </div>
+    );
+  }
+
+  const shared = { me, setMe, run, busy, load, setMsg };
+
+  if (!me) {
+    return (
+      <div className="container" style={{ maxWidth: 540, paddingTop: 40 }}>
+        <Join {...shared} />
+        {toast}
+      </div>
+    );
+  }
+
   return (
     <>
-      <div className="card horizon">
-        <p className="big">{left ?? "✈"}</p>
-        <p>{left === null ? "अपना route बनाइए" : `दिन बाकी, ${me.exam} landing तक`}</p>
-        {tasks.length > 0 && <progress aria-label="Progress" max={tasks.length} value={tasks.filter(t => t.done).length} />}
-      </div>
-      {!days.length && <button onClick={() => go("route")}>Backlog route बनाएँ</button>}
-      {me.plan?.note && <p>{me.plan.note}</p>}
-      {days.map((day, d) => day.date === localDay() && dayList(day, d))}
-      {days.length > 0 && <details><summary>बाकी दिन</summary>{days.map((day, d) => day.date !== localDay() && dayList(day, d))}{me.plan.later.map(x => <p key={x}>{x}</p>)}</details>}
-      <button onClick={() => sb.auth.signOut().then(() => location.reload())}>Log out</button>
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand">
+            ExamPilot <span>AI</span>
+          </div>
+          <nav className="nav-tabs">
+            {Object.entries(TABS).map(([key, label]) => (
+              <button
+                key={key}
+                className={tab === key ? "active" : ""}
+                onClick={() => setTab(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+          <button
+            className="logout-btn"
+            onClick={() => sb.auth.signOut().then(() => location.reload())}
+          >
+            Log out
+          </button>
+        </div>
+      </header>
+
+      <main className="container">
+        {tab === "planner" && (
+          <BacklogPlanner {...shared} onPlanReady={() => setTab("plan")} />
+        )}
+        {tab === "plan" && (
+          <StudyPlan {...shared} onEditBacklog={() => setTab("planner")} />
+        )}
+        {tab === "doubt" && <ChatPanel {...shared} mode="doubt" />}
+        {tab === "support" && <ChatPanel {...shared} mode="support" />}
+      </main>
+      {toast}
     </>
   );
 }
 
-function Route({ me, run, busy, load, done }) {
+function Join({ run, busy, load }) {
   const [form, setForm] = useState({
-    exam: me.exam,
-    level: me.level,
-    subjects: [...new Set(me.chapters.map(c => c.subject))].join(", ") || SUBJECTS[me.exam] || "",
-    date: me.exam_date || "",
-    hours: me.hours || 4
-  });
-  const [chapters, setChapters] = useState(me.chapters);
-  const field = key => ({ value: form[key], onChange: e => setForm({ ...form, [key]: e.target.value }) });
-
-  const show = () => run(async () => {
-    const next = [];
-    for (const subject of form.subjects.split(",").map(x => x.trim()).filter(Boolean)) {
-      const data = await api("chapters", { exam: form.exam, level: form.level, subject });
-      for (const chapter of data.chapters) {
-        const old = chapters.find(c => c.subject === subject && c.chapter === chapter);
-        next.push({ subject, chapter, status: old?.status || "" });
-      }
-    }
-    setChapters(next);
+    exam: "JEE",
+    level: "Class 11",
+    dob: "",
+    parent: "",
+    consent: false
   });
 
   return (
-    <>
-      <h1>आपका flight route</h1>
-      <label>Exam<input list="exams2" value={form.exam} onChange={e => setForm({ ...form, exam: e.target.value, subjects: SUBJECTS[e.target.value] || form.subjects })} /></label>
-      <datalist id="exams2">{Object.keys(SUBJECTS).map(x => <option key={x} value={x} />)}</datalist>
-      <label>Class<select {...field("level")}>{LEVELS.map(x => <option key={x}>{x}</option>)}</select></label>
-      <label>Subjects (comma से अलग करें)<input {...field("subjects")} /></label>
-      <button disabled={busy} onClick={show}>Chapters दिखाएँ</button>
-      <ol className="route">
-        {chapters.map((c, i) => (
-          <li key={i} className={c.status}>
-            <span>{c.chapter}<small>{c.subject}</small></span>
-            <select aria-label={c.chapter} value={c.status} onChange={e => setChapters(chapters.map((x, j) => (j === i ? { ...x, status: e.target.value } : x)))}>
-              <option value="">Mark</option><option value="done">Done</option><option value="half">Half done</option><option value="missed">Missed</option>
-            </select>
-          </li>
+    <div className="card">
+      <span className="section-step">Quick Setup</span>
+      <h1>Welcome to ExamPilot</h1>
+      <p className="hint">Tell us your target exam and class so we can personalize your planner.</p>
+
+      <label className="field-label">Target Exam Stream</label>
+      <div className="pill-group">
+        {Object.keys(STREAMS).map(ex => (
+          <button
+            type="button"
+            key={ex}
+            className={`pill ${form.exam === ex ? "selected" : ""}`}
+            onClick={() => setForm({ ...form, exam: ex })}
+          >
+            {ex}
+          </button>
         ))}
-      </ol>
-      <label>Exam date<input type="date" {...field("date")} /></label>
-      <label>रोज़ पढ़ाई के घंटे<input type="number" min="1" max="16" {...field("hours")} /></label>
-      <button disabled={busy} onClick={() => run(async () => { await api("plan", { ...form, chapters }); await load(); done(); })}>मेरा plan बनाएँ</button>
+      </div>
+
+      <label className="field-label">Current Class / Stage</label>
+      <select
+        value={form.level}
+        onChange={e => setForm({ ...form, level: e.target.value })}
+      >
+        {LEVELS.map(lvl => (
+          <option key={lvl} value={lvl}>
+            {lvl}
+          </option>
+        ))}
+      </select>
+
+      <label className="field-label">Date of Birth</label>
+      <input
+        type="date"
+        value={form.dob}
+        onChange={e => setForm({ ...form, dob: e.target.value })}
+      />
+
+      <div className="alert-box" style={{ marginTop: 16 }}>
+        <strong>Under 18?</strong> Please enter a parent or guardian email below and confirm consent.
+        <input
+          type="email"
+          placeholder="Parent / Guardian email address"
+          style={{ marginTop: 8, background: "#fff" }}
+          value={form.parent}
+          onChange={e => setForm({ ...form, parent: e.target.value })}
+        />
+        <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 13 }}>
+          <input
+            type="checkbox"
+            style={{ width: "auto" }}
+            checked={form.consent}
+            onChange={e => setForm({ ...form, consent: e.target.checked })}
+          />
+          I am a parent/guardian and consent to creating this study account.
+        </label>
+      </div>
+
+      <button
+        className="btn-primary"
+        style={{ width: "100%", marginTop: 8 }}
+        disabled={busy}
+        onClick={() =>
+          run(async () => {
+            await api("join", form);
+            await load();
+          })
+        }
+      >
+        Start Planning →
+      </button>
+    </div>
+  );
+}
+
+function BacklogPlanner({ me, run, busy, load, onPlanReady }) {
+  const defaultEnd = me.exam_date && me.exam_date > localDay() ? me.exam_date : localDay(90);
+  const [exam, setExam] = useState(me.exam || "JEE");
+  const [level, setLevel] = useState(me.level || "Class 11");
+  const [dailyHours, setDailyHours] = useState(me.hours || 2);
+  const [startDate, setStartDate] = useState(me.plan?.startDate || localDay());
+  const [endDate, setEndDate] = useState(defaultEnd);
+  const [examFrom, setExamFrom] = useState("");
+  const [examTo, setExamTo] = useState("");
+  const [duringExam, setDuringExam] = useState("no_backlog");
+  const [chapters, setChapters] = useState(me.chapters || []);
+
+  const loadSyllabus = () =>
+    run(async () => {
+      const subjectList = STREAMS[exam] || ["Physics", "Chemistry", "Maths"];
+      const collected = [];
+      for (const subject of subjectList) {
+        const res = await api("chapters", { exam, level, subject });
+        for (const ch of res.chapters || []) {
+          const existing = chapters.find(
+            c => c.subject === subject && c.chapter === ch.name
+          );
+          collected.push({
+            subject,
+            chapter: ch.name,
+            hours: ch.hours || 10,
+            tag: ch.tag || "Do now",
+            note: ch.note || "",
+            status: existing?.status || "not_taught"
+          });
+        }
+      }
+      setChapters(collected);
+    });
+
+  const updateChapterStatus = (idx, status) => {
+    setChapters(prev => prev.map((c, i) => (i === idx ? { ...c, status } : c)));
+  };
+
+  const bulkMarkSubject = (subject, status) => {
+    setChapters(prev =>
+      prev.map(c => (c.subject === subject ? { ...c, status } : c))
+    );
+  };
+
+  // Live Backlog Hours Calculation (Motion Logic)
+  const backlogHours = Math.round(
+    chapters.reduce((sum, c) => {
+      if (c.tag === "School exam only") return sum;
+      if (c.status === "missed") return sum + (c.hours || 10);
+      if (c.status === "half") return sum + Math.ceil((c.hours || 10) * 0.5);
+      return sum;
+    }, 0)
+  );
+
+  const { totalHours: availableHours } = calcAvailableHours(
+    startDate,
+    endDate,
+    dailyHours,
+    examFrom,
+    examTo,
+    duringExam
+  );
+
+  const overHours = backlogHours - availableHours;
+  const subjectsGrouped = [...new Set(chapters.map(c => c.subject))];
+
+  const tagBadge = tag => {
+    if (tag === "Do now") return <span className="badge badge-donow">Do now</span>;
+    if (tag === "Pair with Class 12")
+      return <span className="badge badge-pair">Pair with Class 12</span>;
+    if (tag === "Can wait") return <span className="badge badge-wait">Can wait</span>;
+    return <span className="badge badge-school">School exam only</span>;
+  };
+
+  return (
+    <>
+      <div className="hero-banner">
+        <div className="step-tag">ExamPilot · AI Backlog Planner</div>
+        <h1>Your preparation can still be saved.</h1>
+        <p>
+          Tell the planner what you missed. It builds a week-by-week plan to clear your backlog
+          while your current classes keep moving.
+        </p>
+      </div>
+
+      {/* STEP 1 */}
+      <div className="card">
+        <span className="section-step">Step 1 · Schedule & Target</span>
+        <h2>Set your daily backlog time and target dates</h2>
+
+        <label className="field-label">I am preparing for</label>
+        <div className="pill-group">
+          {Object.keys(STREAMS).map(st => (
+            <button
+              type="button"
+              key={st}
+              className={`pill ${exam === st ? "selected" : ""}`}
+              onClick={() => setExam(st)}
+            >
+              {st} ({STREAMS[st].slice(0, 3).map(s => s[0]).join("")})
+            </button>
+          ))}
+        </div>
+
+        <label className="field-label">Current Class</label>
+        <div className="pill-group">
+          {LEVELS.map(lvl => (
+            <button
+              type="button"
+              key={lvl}
+              className={`pill ${level === lvl ? "selected" : ""}`}
+              onClick={() => setLevel(lvl)}
+            >
+              {lvl}
+            </button>
+          ))}
+        </div>
+
+        <label className="field-label">Extra time for backlog every day (Monday to Saturday)</label>
+        <div className="pill-group">
+          {DAILY_HOURS.map(h => (
+            <button
+              type="button"
+              key={h}
+              className={`pill ${dailyHours === h ? "selected" : ""}`}
+              onClick={() => setDailyHours(h)}
+            >
+              {h} {h === 1 ? "hour" : "hours"}
+            </button>
+          ))}
+        </div>
+        <p className="hint">
+          This is extra time after today&apos;s class and homework. Sunday is kept for a timed test
+          and revision.
+        </p>
+
+        <div className="grid-2" style={{ marginTop: 8 }}>
+          <div>
+            <label className="field-label">Plan starts</label>
+            <input
+              type="date"
+              value={startDate}
+              onChange={e => setStartDate(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="field-label">Plan ends</label>
+            <input
+              type="date"
+              value={endDate}
+              onChange={e => setEndDate(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="grid-3" style={{ marginTop: 4 }}>
+          <div>
+            <label className="field-label">School exams from (optional)</label>
+            <input
+              type="date"
+              value={examFrom}
+              onChange={e => setExamFrom(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="field-label">School exams to</label>
+            <input
+              type="date"
+              value={examTo}
+              onChange={e => setExamTo(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="field-label">During school exams</label>
+            <select
+              value={duringExam}
+              onChange={e => setDuringExam(e.target.value)}
+            >
+              <option value="no_backlog">No backlog on exam days</option>
+              <option value="half_time">Half time on exam days</option>
+            </select>
+          </div>
+        </div>
+
+        <div style={{ marginTop: 18 }}>
+          <button
+            type="button"
+            className="btn-navy"
+            disabled={busy}
+            onClick={loadSyllabus}
+          >
+            {chapters.length
+              ? `Reload ${exam} (${level}) Syllabus Chapters`
+              : `Load ${exam} (${level}) Syllabus Chapters →`}
+          </button>
+        </div>
+      </div>
+
+      {/* STEP 2 */}
+      <div className="card">
+        <span className="section-step">Step 2 · Chapter Status</span>
+        <h2>Mark every chapter honestly</h2>
+        <p className="hint">
+          <strong>Missed</strong> means your class has finished it and you have not.{" "}
+          <strong>Not taught yet</strong> is not counted as backlog.
+        </p>
+
+        <div className="legend-grid">
+          <div className="legend-item">
+            <span className="badge badge-donow">Do now</span>
+            <div style={{ marginTop: 4 }}>Later chapters stand on this one. Highest priority.</div>
+          </div>
+          <div className="legend-item">
+            <span className="badge badge-pair">Pair with Class 12</span>
+            <div style={{ marginTop: 4 }}>Can be done next year with its partner chapter.</div>
+          </div>
+          <div className="legend-item">
+            <span className="badge badge-wait">Can wait</span>
+            <div style={{ marginTop: 4 }}>Stands alone. Take it up after foundation is clear.</div>
+          </div>
+          <div className="legend-item">
+            <span className="badge badge-school">School exam only</span>
+            <div style={{ marginTop: 4 }}>Prepare only for school now. Not counted as backlog.</div>
+          </div>
+        </div>
+
+        {!chapters.length ? (
+          <div className="alert-box">
+            Click <strong>Load {exam} ({level}) Syllabus Chapters</strong> above to fetch your
+            subject-wise chapters.
+          </div>
+        ) : (
+          subjectsGrouped.map(subject => {
+            const subItems = chapters
+              .map((c, idx) => ({ ...c, idx }))
+              .filter(c => c.subject === subject);
+            const inBacklogCount = subItems.filter(
+              c =>
+                (c.status === "missed" || c.status === "half") &&
+                c.tag !== "School exam only"
+            ).length;
+
+            return (
+              <div className="subject-block" key={subject}>
+                <div className="subject-header">
+                  <div>
+                    <span className="subject-title">{subject}</span>
+                    <span className="subject-meta">
+                      {inBacklogCount} of {subItems.length} in backlog
+                    </span>
+                  </div>
+                  <div className="bulk-actions">
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      onClick={() => bulkMarkSubject(subject, "done")}
+                    >
+                      Mark all done
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      onClick={() => bulkMarkSubject(subject, "missed")}
+                    >
+                      Mark all missed
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      onClick={() => bulkMarkSubject(subject, "not_taught")}
+                    >
+                      Reset
+                    </button>
+                  </div>
+                </div>
+
+                {subItems.map(c => {
+                  const neededHrs =
+                    c.tag === "School exam only" ||
+                    c.status === "done" ||
+                    c.status === "not_taught"
+                      ? 0
+                      : c.status === "half"
+                      ? Math.ceil((c.hours || 10) * 0.5)
+                      : c.hours || 10;
+
+                  return (
+                    <div className="chapter-row" key={c.idx}>
+                      <div className="chapter-info">
+                        <div className="chapter-name">
+                          <span>{c.chapter}</span>
+                          {tagBadge(c.tag)}
+                        </div>
+                        <div className="chapter-sub">
+                          {neededHrs > 0
+                            ? `${neededHrs} h to do · ${c.note}`
+                            : c.tag === "School exam only"
+                            ? `School-level NCERT only · Not counted as backlog`
+                            : `0 h, not backlog · ${c.note}`}
+                        </div>
+                      </div>
+
+                      <div className="status-pills">
+                        {[
+                          ["done", "Done"],
+                          ["half", "Half done"],
+                          ["missed", "Missed"],
+                          ["not_taught", "Not taught yet"]
+                        ].map(([stKey, stLabel]) => (
+                          <button
+                            type="button"
+                            key={stKey}
+                            className={`st-btn ${c.status === stKey ? stKey : ""}`}
+                            onClick={() => updateChapterStatus(c.idx, stKey)}
+                          >
+                            {stLabel}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* STICKY BOTTOM SUMMARY BAR */}
+      {chapters.length > 0 && (
+        <div className="sticky-summary">
+          <div className="sticky-inner">
+            <div style={{ fontSize: 14 }}>
+              <strong>Backlog {backlogHours} h</strong> ·{" "}
+              <strong>Time {availableHours} h</strong>{" "}
+              {overHours > 0 ? (
+                <span style={{ color: "var(--red)", fontWeight: 700 }}>
+                  · {overHours} h over
+                </span>
+              ) : (
+                <span style={{ color: "var(--green)", fontWeight: 700 }}>
+                  · Fits in schedule
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={busy || backlogHours === 0}
+              onClick={() =>
+                run(async () => {
+                  await api("plan", {
+                    exam,
+                    level,
+                    hours: dailyHours,
+                    startDate,
+                    endDate,
+                    examFrom,
+                    examTo,
+                    duringExam,
+                    chapters
+                  });
+                  await load();
+                  onPlanReady();
+                })
+              }
+            >
+              Generate My Weekly Plan →
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function StudyPlan({ me, setMe, run, onEditBacklog, setMsg }) {
+  const plan = me.plan;
+  const weeks = plan?.weeks || [];
+
+  if (!weeks.length) {
+    return (
+      <div className="card" style={{ textAlign: "center", padding: 36 }}>
+        <h2>No Backlog Plan Generated Yet</h2>
+        <p className="hint">
+          Select your stream, mark your missed or half-done chapters, and generate your custom
+          week-by-week plan.
+        </p>
+        <button className="btn-primary" style={{ marginTop: 12 }} onClick={onEditBacklog}>
+          Open Backlog Planner →
+        </button>
+      </div>
+    );
+  }
+
+  const backlogHours = Math.round(
+    (me.chapters || []).reduce((sum, c) => {
+      if (c.tag === "School exam only") return sum;
+      if (c.status === "missed") return sum + (c.hours || 10);
+      if (c.status === "half") return sum + Math.ceil((c.hours || 10) * 0.5);
+      return sum;
+    }, 0)
+  );
+
+  const { studyDays, totalHours: availableHours } = calcAvailableHours(
+    plan.startDate,
+    plan.endDate,
+    plan.dailyHours || me.hours || 2
+  );
+
+  const totalPlannedHours = weeks.reduce((s, w) => s + (w.totalHours || 0), 0);
+  const completedHours = Math.round(
+    weeks.reduce((s, w) => {
+      if (w.status === "done") return s + (w.totalHours || 0);
+      if (w.status === "half") return s + (w.totalHours || 0) * 0.5;
+      return s;
+    }, 0)
+  );
+  const pct = totalPlannedHours ? Math.min(100, Math.round((completedHours / totalPlannedHours) * 100)) : 0;
+
+  const markWeek = (wIdx, status) => {
+    const updatedPlan = structuredClone(plan);
+    updatedPlan.weeks[wIdx].status = status;
+    setMe({ ...me, plan: updatedPlan });
+    run(() => api("tick", { w: wIdx, status }));
+  };
+
+  const copyPlanText = () => {
+    const lines = [
+      `ExamPilot Backlog Recovery Plan (${me.exam} - ${me.level})`,
+      `Schedule: ${plan.startDate} to ${plan.endDate} | ${plan.dailyHours} h/day (Mon-Sat)`,
+      plan.advice ? `Advice: ${plan.advice}` : "",
+      "",
+      ...weeks.map(w => {
+        const itemsTxt = w.items
+          .map(it => `  - [${it.subject}] ${it.chapter}: ${it.breakdown}`)
+          .join("\n");
+        return `${w.weekLabel} (${w.totalHours} h)\n${itemsTxt}\n  * ${w.sundayTask}`;
+      })
+    ].filter(Boolean);
+    navigator.clipboard.writeText(lines.join("\n"));
+    setMsg("Plan copied to clipboard!");
+  };
+
+  return (
+    <>
+      <div className="card">
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 10,
+            marginBottom: 14
+          }}
+        >
+          <div>
+            <span className="section-step">Step 3 · Your Plan</span>
+            <h2>
+              {me.exam} ({me.level}) Recovery Roadmap
+            </h2>
+          </div>
+          <div className="bulk-actions no-print">
+            <button className="btn-outline" onClick={copyPlanText}>
+              Copy plan as text
+            </button>
+            <button className="btn-outline" onClick={() => window.print()}>
+              Print or save as PDF
+            </button>
+            <button className="btn-navy" onClick={onEditBacklog}>
+              Edit Backlog
+            </button>
+          </div>
+        </div>
+
+        <div className="grid-3">
+          <div className="stat-card">
+            <div className="stat-num">{studyDays}</div>
+            <div className="stat-label">Study days left in plan</div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-num">{availableHours} h</div>
+            <div className="stat-label">Time you have ({plan.dailyHours} h/day)</div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-num">{backlogHours} h</div>
+            <div className="stat-label">Your total backlog</div>
+          </div>
+        </div>
+
+        {plan.advice && (
+          <div className={`alert-box ${backlogHours <= availableHours ? "ok" : ""}`}>
+            {plan.advice}
+          </div>
+        )}
+
+        <div style={{ marginTop: 14 }}>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              fontSize: 13.5,
+              fontWeight: 600,
+              marginBottom: 6
+            }}
+          >
+            <span>
+              Finished {completedHours} h of {totalPlannedHours} h planned ({pct}%)
+            </span>
+            <span className="hint" style={{ margin: 0 }}>
+              Answer each week below when it ends
+            </span>
+          </div>
+          <progress max={100} value={pct} />
+        </div>
+      </div>
+
+      {weeks.map((w, idx) => (
+        <div className="week-card" key={idx}>
+          <div className="week-head">
+            <strong style={{ fontSize: 16, color: "var(--navy)" }}>{w.weekLabel}</strong>
+            <span className="badge badge-pair">{w.totalHours} h</span>
+          </div>
+
+          {w.items.map((it, j) => (
+            <div className="week-item" key={j}>
+              <div style={{ fontWeight: 700, fontSize: 14.5 }}>
+                <span style={{ color: "var(--accent-hover)", marginRight: 6 }}>
+                  {it.subject} ·
+                </span>
+                {it.chapter}
+              </div>
+              <div className="hint" style={{ marginTop: 3 }}>
+                {it.breakdown}
+              </div>
+            </div>
+          ))}
+
+          {w.sundayTask && <div className="sunday-box">{w.sundayTask}</div>}
+
+          <div className="week-check no-print">
+            <span>When this week ends: did you finish its target?</span>
+            <div className="status-pills">
+              {[
+                ["done", "Done"],
+                ["half", "Half done"],
+                ["not_done", "Not done"]
+              ].map(([st, lbl]) => (
+                <button
+                  key={st}
+                  className={`st-btn ${
+                    w.status === st ? (st === "not_done" ? "missed" : st) : ""
+                  }`}
+                  onClick={() => markWeek(idx, st)}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      ))}
+
+      {plan.canWait?.length > 0 && (
+        <div className="card">
+          <h3>Can wait / Remaining chapters</h3>
+          <p className="hint">
+            These stand alone or exceeded your available hours. Cover them in the gap before your
+            next term picks up speed:
+          </p>
+          <div className="pill-group" style={{ marginTop: 10 }}>
+            {plan.canWait.map((item, i) => (
+              <span key={i} className="badge badge-wait" style={{ fontSize: 13, padding: "5px 10px" }}>
+                {item}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {plan.schoolOnly?.length > 0 && (
+        <div className="card">
+          <h3>Only for your school exam, for now</h3>
+          <p className="hint">
+            Entrance coaching covers these in Class 12. Read NCERT and solve school-level questions
+            for now—do not spend backlog hours on them:
+          </p>
+          <div className="pill-group" style={{ marginTop: 10 }}>
+            {plan.schoolOnly.map((item, i) => (
+              <span key={i} className="badge badge-school" style={{ fontSize: 13, padding: "5px 10px" }}>
+                {item}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -176,37 +898,120 @@ async function shrink(file) {
   return canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
 }
 
-function Chat({ mode, run, busy }) {
+function ChatPanel({ mode, run, busy, setMsg }) {
   const [log, setLog] = useState([]);
   const [text, setText] = useState("");
-  const file = useRef(null);
-  const image = useRef(null);
-  const doubt = mode === "doubt";
+  const fileRef = useRef(null);
+  const imageRef = useRef(null);
+  const isDoubt = mode === "doubt";
 
-  const send = () => run(async () => {
-    let history = log;
-    const picked = file.current?.files[0];
-    if (picked) { image.current = await shrink(picked); file.current.value = ""; history = []; }
-    const { answer } = await api("chat", { mode, text, image: image.current, history });
-    setLog([...history, { role: "user", content: text || "(photo)" }, { role: "assistant", content: answer }]);
-    setText("");
-  });
+  const send = () =>
+    run(async () => {
+      let history = log;
+      const picked = fileRef.current?.files[0];
+      if (picked) {
+        imageRef.current = await shrink(picked);
+        fileRef.current.value = "";
+        history = [];
+      }
+      const promptText = text.trim();
+      const { answer } = await api("chat", {
+        mode,
+        text: promptText,
+        image: imageRef.current,
+        history
+      });
+      setLog([
+        ...history,
+        { role: "user", content: promptText || "(Uploaded question photo)" },
+        { role: "assistant", content: answer }
+      ]);
+      setText("");
+    });
 
   return (
-    <>
-      <h1>{doubt ? "Doubt room" : "दिल की बात"}</h1>
-      <p>यह AI है, इंसान नहीं। इससे गलती हो सकती है।</p>
-      {!doubt && <p className="card">खतरे में हैं या खुद को नुकसान पहुँचाने का ख्याल आ रहा है? अभी Tele-MANAS 14416 या 112 पर call करें, और किसी भरोसेमंद बड़े को बताएँ।</p>}
-      {log.map((m, i) => (
-        <div key={i} className={"msg " + m.role}>
-          {m.content}
-          {m.role === "assistant" && <button onClick={e => { e.target.disabled = true; run(() => api("report", { answer: m.content })); }}>Report this answer</button>}
+    <div className="card">
+      <span className="section-step">{isDoubt ? "Step-by-Step AI Tutor" : "24/7 Study & Stress Support"}</span>
+      <h2>{isDoubt ? "Doubt Solver Room" : "AI Mentor & Emotional Support"}</h2>
+      <p className="hint">
+        {isDoubt
+          ? "Type your Physics, Chemistry, Maths, or Biology question—or upload a clear photo for a step-by-step solution."
+          : "Feeling overwhelmed by backlog, mock test scores, or exam pressure? Share what is on your mind."}
+      </p>
+
+      {!isDoubt && (
+        <div className="alert-box">
+          <strong>Safety Note:</strong> ExamPilot is an AI mentor, not a human counselor. If you
+          ever feel unsafe or have thoughts of self-harm, please call{" "}
+          <strong>Tele-MANAS at 14416</strong> (free, 24/7) or <strong>112</strong>, and talk to a
+          parent or trusted adult immediately.
         </div>
-      ))}
-      {doubt && <label>Question की photo<input type="file" accept="image/*" ref={file} /></label>}
-      <textarea value={text} onChange={e => setText(e.target.value)} placeholder={doubt ? "अपना doubt लिखें" : "पढ़ाई या जीवन में क्या परेशान कर रहा है?"} />
-      <button disabled={busy} onClick={send}>भेजें</button>
-      <button onClick={() => { setLog([]); image.current = null; if (file.current) file.current.value = ""; }}>नया सवाल</button>
-    </>
+      )}
+
+      <div className="chat-box">
+        {!log.length && (
+          <p className="hint" style={{ textAlign: "center", margin: "40px 0" }}>
+            {isDoubt
+              ? "No doubts asked yet. Type a question or attach an image below to begin."
+              : "Hi! How is your preparation going today? Tell me what is stressing you out."}
+          </p>
+        )}
+        {log.map((m, i) => (
+          <div key={i} className={`bubble ${m.role}`}>
+            <div>{m.content}</div>
+            {m.role === "assistant" && (
+              <button
+                className="report-link"
+                onClick={e => {
+                  e.target.disabled = true;
+                  run(async () => {
+                    await api("report", { answer: m.content });
+                    setMsg("Response flagged for review.");
+                  });
+                }}
+              >
+                Report this answer
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {isDoubt && (
+        <div style={{ marginBottom: 10 }}>
+          <label className="field-label" style={{ marginTop: 0 }}>
+            Upload Question Photo (optional)
+          </label>
+          <input type="file" accept="image/*" ref={fileRef} />
+        </div>
+      )}
+
+      <textarea
+        value={text}
+        onChange={e => setText(e.target.value)}
+        placeholder={
+          isDoubt
+            ? "Type your question or ask a follow-up..."
+            : "Share what is troubling you in studies or daily routine..."
+        }
+      />
+
+      <div style={{ display: "flex", gap: 10, marginTop: 10 }}>
+        <button className="btn-primary" disabled={busy} onClick={send}>
+          {isDoubt ? "Solve Doubt →" : "Send Message →"}
+        </button>
+        <button
+          type="button"
+          className="btn-outline"
+          onClick={() => {
+            setLog([]);
+            imageRef.current = null;
+            if (fileRef.current) fileRef.current.value = "";
+          }}
+        >
+          Clear Chat
+        </button>
+      </div>
+    </div>
   );
 }
