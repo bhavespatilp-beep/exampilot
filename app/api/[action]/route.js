@@ -1,256 +1,699 @@
-import { createClient } from "@supabase/supabase-js";
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
-export const maxDuration = 60;
-const PRIMARY_MODEL = "gemini-4-hydrogen";
-const FALLBACK_MODEL = "gemini-3.8-flash";
-const LIMIT = 40; // AI requests per student per day
-
-const SAFE = "You are ExamPilot, an AI assistant (never claim to be human) for Indian competitive-exam students (JEE, NEET, UPSC, CUET, MHT-CET), many under 18. Keep everything age-appropriate, encouraging, and clear. Always reply in clean English. Write plain text, no LaTeX symbols like $ or \\frac, and no markdown tables.";
-const PROMPTS = {
-  doubt: "Solve the student's academic doubt step by step in simple English, briefly explain the core concept, and end with one quick check question. If an uploaded photo is blurry or unreadable, ask for a clearer photo instead of guessing.",
-  support: "Listen warmly to the student's study pressure, backlog stress, or personal worries and suggest 1 or 2 small, practical steps they can take today. You are an AI mentor, not a therapist. Encourage them to talk to parents, teachers, or trusted friends. If there is any sign of self-harm, suicide, abuse, or danger, immediately urge them to call Tele-MANAS at 14416 (or 112 in an emergency) and speak to a trusted adult right away."
-};
-const CRISIS = /suicid|kill myself|self.?harm|end my life|want to die|marna chaht|mar jana/i;
-const HELP = "Please reach out for help right now: Call Tele-MANAS at 14416 (free, 24/7) or 112 in an emergency, and talk to a parent or trusted adult immediately.\n\n";
-
-const s = (v, n = 120) => String(v ?? "").slice(0, n);
-const arr = v => (Array.isArray(v) ? v : []);
-const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-const fail = (message, status = 400) => Object.assign(new Error(message), { status });
-
-async function ok(query) {
-  const { data, error } = await query;
-  if (error) throw error;
-  return data;
+:root {
+  --bg: #f4f6fa;
+  --surface: #ffffff;
+  --surface-soft: #f8fafc;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text: #0f172a;
+  --muted: #475569;
+  --subtle: #64748b;
+  --navy: #1e3a8a;
+  --navy-dark: #172554;
+  --accent: #f97316;
+  --accent-hover: #ea580c;
+  --accent-soft: #fff7ed;
+  --green: #15803d;
+  --green-soft: #dcfce7;
+  --amber: #b45309;
+  --amber-soft: #fef3c7;
+  --red: #b91c1c;
+  --red-soft: #fee2e2;
+  --blue: #1d4ed8;
+  --blue-soft: #dbeafe;
+  --radius: 14px;
+  --shadow: 0 4px 20px rgba(15, 23, 42, 0.05);
 }
 
-async function callGemini(model, system, contents) {
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": process.env.GEMINI_API_KEY
-    },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: system }] },
-      contents,
-      generationConfig: { maxOutputTokens: 4096, temperature: 0.4 }
-    })
-  });
-  const data = await r.json();
-  if (!r.ok) {
-    console.error(`Gemini (${model}) error:`, data);
-    return null;
-  }
-  return data.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("").trim() || null;
+* {
+  box-sizing: border-box;
 }
 
-async function ask(system, messages) {
-  if (!process.env.GEMINI_API_KEY) throw fail("GEMINI_API_KEY is missing in server settings.", 500);
-  const fullSystem = `${SAFE} ${system}`;
-  const contents = messages.map(m => ({
-    role: m.role === "assistant" ? "model" : "user",
-    parts: Array.isArray(m.parts) ? m.parts : [{ text: String(m.content || "") }]
-  }));
-
-  let text = await callGemini(PRIMARY_MODEL, fullSystem, contents);
-  if (!text) text = await callGemini(FALLBACK_MODEL, fullSystem, contents);
-  if (!text) throw fail("AI could not respond right now. Please try again in a few seconds.", 502);
-  return text;
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
 }
 
-export async function POST(req, { params }) {
-  try {
-    const { action } = await params;
-    const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SECRET_KEY, { auth: { persistSession: false } });
-    const token = req.headers.get("authorization")?.slice(7);
-    const user = token && (await sb.auth.getUser(token)).data.user;
-    if (!user) throw fail("Please log in again.", 401);
+h1, h2, h3 {
+  margin: 0 0 8px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -0.02em;
+}
 
-    const b = await req.json();
-    const me = await ok(sb.from("students").select("*").eq("id", user.id).maybeSingle());
-    const save = values => ok(sb.from("students").update(values).eq("id", user.id));
-    const quota = async () => {
-      const used = me.day === today() ? me.used : 0;
-      if (used >= LIMIT) throw fail("Daily AI limit reached. Please come back tomorrow.", 429);
-      await save({ day: today(), used: used + 1 });
-    };
+p {
+  margin: 0 0 10px;
+}
 
-    if (action === "me") return Response.json({ me });
+/* Landing Screen */
+.landing {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #ea580c 135%);
+}
 
-    if (action === "join") {
-      if (me) return Response.json({});
-      const age = (Date.now() - new Date(b.dob)) / 31557600000;
-      if (!(age > 5 && age < 100)) throw fail("Please enter a valid date of birth.");
-      const parent = s(b.parent).trim().toLowerCase();
-      if (age < 18 && (!/^\S+@\S+\.\S+$/.test(parent) || parent === user.email || !b.consent)) {
-        throw fail("Under 18: Parent/Guardian email and consent are required.");
-      }
-      await ok(sb.from("students").insert({
-        id: user.id,
-        dob: b.dob,
-        parent_email: age < 18 ? parent : null,
-        exam: s(b.exam) || "JEE",
-        level: s(b.level) || "Class 11"
-      }));
-      return Response.json({});
-    }
+.landing-box {
+  background: var(--surface);
+  max-width: 480px;
+  width: 100%;
+  padding: 36px 32px;
+  border-radius: 20px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.25);
+  text-align: center;
+}
 
-    if (!me) throw fail("Please complete your profile details first.", 403);
+.brand-pill {
+  display: inline-block;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font-weight: 700;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 5px 12px;
+  border-radius: 999px;
+  margin-bottom: 14px;
+}
 
-    if (action === "chapters") {
-      const [exam, level, subject] = [s(b.exam), s(b.level), s(b.subject)];
-      if (!exam || !subject) throw fail("Please select an exam and subject.");
-      const key = `${exam}|${level}|${subject}`.toLowerCase();
-      let row = await ok(sb.from("syllabus").select("chapters").eq("key", key).maybeSingle());
-      if (!row || !Array.isArray(row.chapters) || typeof row.chapters[0] !== "object") {
-        await quota();
-        const text = await ask(
-          'Return ONLY valid JSON array of syllabus chapters for the given exam, class level, and subject. Format: [{"name":"Chapter Name","hours":10,"tag":"Do now","note":"Short 1-line guidance"}]. "tag" must be one of: "Do now", "Pair with Class 12", "Can wait", "School exam only". "hours" must be realistic study+practice hours between 4 and 18.',
-          [{ role: "user", content: `Exam: ${exam}, Level: ${level}, Subject: ${subject}. List all important syllabus chapters in order.` }]
-        );
-        let parsed = [];
-        try {
-          const jsonStr = text.slice(text.indexOf("["), text.lastIndexOf("]") + 1);
-          parsed = JSON.parse(jsonStr);
-        } catch {
-          parsed = text.split("\n").map(x => x.replace(/^[\s\d.)*•-]+/, "").trim()).filter(Boolean).map(name => ({
-            name,
-            hours: 10,
-            tag: "Do now",
-            note: "Core syllabus chapter."
-          }));
-        }
-        const chapters = arr(parsed).slice(0, 40).map(c => ({
-          name: s(c.name || c, 120),
-          hours: Math.min(20, Math.max(2, Math.round(Number(c.hours) || 10))),
-          tag: ["Do now", "Pair with Class 12", "Can wait", "School exam only"].includes(c.tag) ? c.tag : "Do now",
-          note: s(c.note || "Important foundation chapter.", 160)
-        }));
-        row = { chapters };
-        await ok(sb.from("syllabus").upsert({ key, ...row }));
-      }
-      return Response.json(row);
-    }
+.landing-box h1 {
+  font-size: 28px;
+  line-height: 1.25;
+  margin-bottom: 10px;
+}
 
-    if (action === "plan") {
-      const chapters = arr(b.chapters).slice(0, 200).map(c => ({
-        subject: s(c.subject),
-        chapter: s(c.chapter),
-        hours: Math.max(0, Number(c.hours) || 10),
-        tag: s(c.tag || "Do now", 30),
-        note: s(c.note || "", 160),
-        status: s(c.status || "not_taught", 20)
-      }));
-      const pending = chapters.filter(c => (c.status === "missed" || c.status === "half") && c.tag !== "School exam only");
-      const dailyHours = Number(b.hours);
-      const startDate = s(b.startDate, 10) || today();
-      const endDate = s(b.endDate, 10);
+.landing-box p {
+  color: var(--muted);
+  margin-bottom: 24px;
+}
 
-      if (!pending.length) throw fail("Mark at least one chapter as Missed or Half done.");
-      if (!(endDate > startDate)) throw fail("Please select a Plan End Date after the Start Date.");
-      if (!(dailyHours >= 0.5 && dailyHours <= 16)) throw fail("Daily backlog hours must be between 0.5 and 16.");
+.feature-list {
+  text-align: left;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 24px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
 
-      await quota();
-      const backlogList = pending.map(c => {
-        const effectiveHrs = c.status === "half" ? Math.ceil(c.hours * 0.5) : c.hours;
-        return `- ${c.subject} | ${c.chapter} | Status: ${c.status} | Priority: ${c.tag} | Hours needed: ${effectiveHrs}h`;
-      }).join("\n");
+.feature-list div {
+  margin: 6px 0;
+}
 
-      const text = await ask(
-        'Build a realistic week-by-week backlog recovery plan (Monday to Saturday study, Sunday for timed revision test). Reply ONLY with valid JSON: {"advice":"short honest summary","weeks":[{"weekLabel":"Week 1 · DD Mon to DD Mon","totalHours":12,"items":[{"subject":"Physics","chapter":"Chapter Name","hours":6,"breakdown":"6 h this week: 2.4 h lecture and notes, 3.6 h questions (about 70). Finish it this week."}],"sundayTask":"Sunday DD Mon: one timed test on ..., then redo every wrong question."}],"canWait":["Chapter (Subject, X h)"],"schoolOnly":["Chapter (Subject)"]}',
-        [{
-          role: "user",
-          content: `Exam: ${s(b.exam)}, Level: ${s(b.level)}. Plan starts: ${startDate}, Plan ends: ${endDate}. Extra backlog time per day (Mon-Sat): ${dailyHours} hours. School exam break: ${b.examFrom || "None"} to ${b.examTo || "None"} (${b.duringExam || "no backlog"}).
-Prioritize "Do now" chapters first, then "Pair with Class 12", then "Can wait". Give 40% time to lectures/notes and 60% to practice questions (~20 questions/hour). If total backlog hours exceed available hours, fit the highest priority chapters into the weeks and list remaining ones in "canWait".
-Backlog Chapters:
-${backlogList}`
-        }]
-      );
+/* Top Navbar */
+.topbar {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
 
-      let raw;
-      try {
-        raw = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
-      } catch {
-        throw fail("Could not generate the plan. Please try clicking Generate Plan again.", 502);
-      }
+.topbar-inner {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 12px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
 
-      const plan = {
-        startDate,
-        endDate,
-        dailyHours,
-        advice: s(raw.advice, 600),
-        weeks: arr(raw.weeks).slice(0, 30).map(w => ({
-          weekLabel: s(w.weekLabel, 80),
-          totalHours: Number(w.totalHours) || Math.round(dailyHours * 6),
-          status: "",
-          sundayTask: s(w.sundayTask, 250),
-          items: arr(w.items).slice(0, 6).map(it => ({
-            subject: s(it.subject, 40),
-            chapter: s(it.chapter, 100),
-            hours: Number(it.hours) || 4,
-            breakdown: s(it.breakdown, 220)
-          }))
-        })),
-        canWait: arr(raw.canWait).slice(0, 40).map(x => s(x, 120)),
-        schoolOnly: chapters.filter(c => c.tag === "School exam only").map(c => `${c.chapter} (${c.subject})`)
-      };
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 800;
+  font-size: 19px;
+  color: var(--navy);
+}
 
-      await save({
-        exam: s(b.exam),
-        level: s(b.level),
-        exam_date: endDate,
-        hours: Math.max(1, Math.round(dailyHours)),
-        chapters,
-        plan
-      });
-      return Response.json({});
-    }
+.brand span {
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-weight: 700;
+}
 
-    if (action === "tick") {
-      const week = me.plan?.weeks?.[b.w];
-      if (week) {
-        week.status = s(b.status, 20);
-        await save({ plan: me.plan });
-      }
-      return Response.json({});
-    }
+.nav-tabs {
+  display: flex;
+  gap: 6px;
+  background: var(--surface-soft);
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
 
-    if (action === "chat") {
-      const mode = b.mode === "support" ? "support" : "doubt";
-      const text = s(b.text, 4000).trim();
-      const image = mode === "doubt" && b.image ? String(b.image) : null;
-      if (!text && !image) throw fail("Please type your question or upload a photo.");
+.nav-tabs button {
+  background: transparent;
+  color: var(--muted);
+  border: none;
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 13.5px;
+  cursor: pointer;
+  width: auto;
+  margin: 0;
+}
 
-      const history = arr(b.history).slice(-8).map(m => ({
-        role: m.role === "assistant" ? "assistant" : "user",
-        parts: [{ text: s(m.content, 6000) || "(Uploaded photo)" }]
-      }));
+.nav-tabs button.active {
+  background: var(--navy);
+  color: #fff;
+}
 
-      const userParts = [{ text: text || "Solve the question shown in this photo step by step." }];
-      if (image) {
-        userParts.unshift({ inlineData: { mimeType: "image/jpeg", data: image } });
-      }
+.logout-btn {
+  background: transparent;
+  color: var(--subtle);
+  border: 1px solid var(--border);
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  width: auto;
+  margin: 0;
+}
 
-      const crisis = CRISIS.test(text);
-      let answer = "";
-      try {
-        await quota();
-        answer = await ask(PROMPTS[mode], [...history, { role: "user", parts: userParts }]);
-      } catch (e) {
-        if (!crisis) throw e;
-      }
-      return Response.json({ answer: (crisis ? HELP : "") + answer });
-    }
+.logout-btn:hover {
+  background: var(--surface-soft);
+  color: var(--text);
+}
 
-    if (action === "report") {
-      await ok(sb.from("reports").insert({ user_id: user.id, answer: s(b.answer, 6000) }));
-      return Response.json({});
-    }
+/* Main Layout */
+.container {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 20px 16px 90px;
+}
 
-    throw fail("Action not found", 404);
-  } catch (e) {
-    if (!e.status) console.error(e);
-    return Response.json({ error: e.status ? e.message : "Something went wrong. Please try again." }, { status: e.status || 500 });
-  }
+.hero-banner {
+  background: linear-gradient(120deg, var(--navy-dark), var(--navy));
+  color: #fff;
+  border-radius: var(--radius);
+  padding: 24px;
+  margin-bottom: 18px;
+  box-shadow: var(--shadow);
+}
+
+.hero-banner .step-tag {
+  color: #fdba74;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-bottom: 6px;
+}
+
+.hero-banner h1 {
+  color: #fff;
+  font-size: 24px;
+  margin-bottom: 6px;
+}
+
+.hero-banner p {
+  color: #cbd5e1;
+  font-size: 14px;
+  margin: 0;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+  margin-bottom: 18px;
+  box-shadow: var(--shadow);
+}
+
+.section-step {
+  display: inline-block;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 8px;
+}
+
+.field-label {
+  display: block;
+  font-weight: 600;
+  font-size: 13.5px;
+  color: var(--text);
+  margin: 14px 0 6px;
+}
+
+.hint {
+  font-size: 12.5px;
+  color: var(--subtle);
+  margin-top: 4px;
+}
+
+/* Inputs & Buttons */
+input, select, textarea {
+  width: 100%;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 10px 12px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+input:focus, select:focus, textarea:focus {
+  border-color: var(--navy);
+  box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.1);
+}
+
+textarea {
+  min-height: 100px;
+  resize: vertical;
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: 10px;
+  padding: 11px 18px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: background 0.15s;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.btn-navy {
+  background: var(--navy);
+  color: #fff;
+  border: none;
+  border-radius: 10px;
+  padding: 10px 16px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-navy:hover:not(:disabled) {
+  background: var(--navy-dark);
+}
+
+.btn-outline {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 7px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-outline:hover:not(:disabled) {
+  background: var(--surface-soft);
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Segmented Option Pills */
+.pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pill {
+  background: var(--surface-soft);
+  color: var(--muted);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  padding: 8px 14px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pill.selected {
+  background: var(--navy);
+  color: #fff;
+  border-color: var(--navy);
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px;
+}
+
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+/* Priority Legend */
+.legend-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  margin: 12px 0 18px;
+}
+
+.legend-item {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* Badges */
+.badge {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.badge-donow { background: var(--red-soft); color: var(--red); }
+.badge-pair { background: var(--blue-soft); color: var(--blue); }
+.badge-wait { background: var(--amber-soft); color: var(--amber); }
+.badge-school { background: #e2e8f0; color: #334155; }
+
+/* Subject & Chapter List */
+.subject-block {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin-bottom: 16px;
+  overflow: hidden;
+}
+
+.subject-header {
+  background: var(--surface-soft);
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.subject-title {
+  font-weight: 700;
+  font-size: 16px;
+  color: var(--navy);
+}
+
+.subject-meta {
+  font-size: 13px;
+  color: var(--muted);
+  margin-left: 8px;
+  font-weight: 500;
+}
+
+.bulk-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chapter-row {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.chapter-row:last-child {
+  border-bottom: none;
+}
+
+.chapter-info {
+  flex: 1;
+  min-width: 230px;
+}
+
+.chapter-name {
+  font-weight: 600;
+  font-size: 14.5px;
+  color: var(--text);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.chapter-sub {
+  font-size: 12.5px;
+  color: var(--subtle);
+  margin-top: 3px;
+}
+
+.status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.st-btn {
+  background: var(--surface-soft);
+  color: var(--muted);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.st-btn.done { background: var(--green-soft); color: var(--green); border-color: #86efac; }
+.st-btn.half { background: var(--amber-soft); color: var(--amber); border-color: #fcd34d; }
+.st-btn.missed { background: var(--red-soft); color: var(--red); border-color: #fca5a5; }
+.st-btn.not_taught { background: #e2e8f0; color: #1e293b; border-color: #94a3b8; }
+
+/* Sticky Bottom Summary Bar */
+.sticky-summary {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: var(--surface);
+  border-top: 1px solid var(--border-strong);
+  box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08);
+  z-index: 30;
+  padding: 12px 16px;
+}
+
+.sticky-inner {
+  max-width: 980px;
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+/* KPI Stats & Plan Cards */
+.stat-card {
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+
+.stat-num {
+  font-size: 26px;
+  font-weight: 800;
+  color: var(--navy);
+  line-height: 1.1;
+}
+
+.stat-label {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.alert-box {
+  background: var(--amber-soft);
+  border: 1px solid #fcd34d;
+  color: #78350f;
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  margin: 14px 0;
+}
+
+.alert-box.ok {
+  background: var(--green-soft);
+  border-color: #86efac;
+  color: #14532d;
+}
+
+progress {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  accent-color: var(--accent);
+}
+
+.week-card {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--navy);
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 14px;
+  background: var(--surface);
+}
+
+.week-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 10px;
+}
+
+.week-item {
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--border);
+}
+
+.week-item:last-of-type {
+  border-bottom: none;
+}
+
+.sunday-box {
+  background: var(--accent-soft);
+  border: 1px solid #fed7aa;
+  color: #7c2d12;
+  border-radius: 9px;
+  padding: 10px 12px;
+  font-size: 13px;
+  margin-top: 10px;
+}
+
+.week-check {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* Chat UI (Doubt Solver & AI Mentor) */
+.chat-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 460px;
+  overflow-y: auto;
+  padding: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin-bottom: 14px;
+}
+
+.bubble {
+  max-width: 82%;
+  padding: 12px 14px;
+  border-radius: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14.5px;
+}
+
+.bubble.user {
+  align-self: flex-end;
+  background: var(--navy);
+  color: #fff;
+  border-bottom-right-radius: 4px;
+}
+
+.bubble.assistant {
+  align-self: flex-start;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-bottom-left-radius: 4px;
+}
+
+.report-link {
+  display: inline-block;
+  margin-top: 8px;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--subtle);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.toast {
+  position: fixed;
+  top: 70px;
+  right: 16px;
+  background: #0f172a;
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+  z-index: 50;
+}
+
+@media print {
+  .topbar, .sticky-summary, .no-print { display: none !important; }
+  body { background: #fff; }
+  .container { padding: 0; }
+  .card, .week-card { box-shadow: none; break-inside: avoid; }
 }
