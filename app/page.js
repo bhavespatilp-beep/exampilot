@@ -10,15 +10,92 @@ const sb =
         process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
       );
 
-const STREAMS = {
-  JEE: ["Physics", "Chemistry", "Maths"],
-  NEET: ["Physics", "Chemistry", "Biology"],
-  "MHT-CET": ["Physics", "Chemistry", "Maths"],
-  CUET: ["English", "General Test", "Domain Subject"],
-  UPSC: ["History", "Geography", "Polity", "Economy", "Environment", "Science & Tech", "CSAT"]
+const EXAM_CATALOG = {
+  "CBSE Class 9": {
+    category: "CBSE School Board",
+    defaultLevel: "Class 9",
+    subjects: ["Mathematics", "Science", "Social Science", "English"]
+  },
+  "CBSE Class 10": {
+    category: "CBSE School Board",
+    defaultLevel: "Class 10",
+    subjects: ["Mathematics", "Science", "Social Science", "English"]
+  },
+  "CBSE Class 11": {
+    category: "CBSE School Board",
+    defaultLevel: "Class 11",
+    subjects: ["Physics", "Chemistry", "Mathematics", "Biology", "English"]
+  },
+  "CBSE Class 12": {
+    category: "CBSE School Board",
+    defaultLevel: "Class 12",
+    subjects: ["Physics", "Chemistry", "Mathematics", "Biology", "English"]
+  },
+  JEE: {
+    category: "Entrance Exam",
+    defaultLevel: "Class 11",
+    subjects: ["Physics", "Chemistry", "Mathematics"]
+  },
+  NEET: {
+    category: "Entrance Exam",
+    defaultLevel: "Class 11",
+    subjects: ["Physics", "Chemistry", "Biology"]
+  },
+  "MHT-CET": {
+    category: "Entrance Exam",
+    defaultLevel: "Class 12",
+    subjects: ["Physics", "Chemistry", "Mathematics"]
+  },
+  CLAT: {
+    category: "Entrance Exam",
+    defaultLevel: "Class 12",
+    subjects: [
+      "English Language",
+      "Current Affairs & GK",
+      "Legal Reasoning",
+      "Logical Reasoning",
+      "Quantitative Techniques"
+    ]
+  },
+  GATE: {
+    category: "Entrance Exam",
+    defaultLevel: "Graduate",
+    subjects: ["Engineering Mathematics", "General Aptitude", "Core Technical Subject"]
+  },
+  NDA: {
+    category: "Government & Defence",
+    defaultLevel: "Class 12",
+    subjects: ["Mathematics", "General Ability Test (English & GK)"]
+  },
+  UPSC: {
+    category: "Government & Defence",
+    defaultLevel: "Graduate",
+    subjects: ["History", "Geography", "Indian Polity", "Economy", "Environment & Science", "CSAT"]
+  },
+  MPSC: {
+    category: "Government & Defence",
+    defaultLevel: "Graduate",
+    subjects: [
+      "History (with Maharashtra)",
+      "Geography",
+      "Polity & Governance",
+      "Economy",
+      "General Science",
+      "CSAT"
+    ]
+  }
 };
 
-const LEVELS = ["Class 11", "Class 12", "Dropper", "Graduate"];
+const LEVELS = [
+  "Class 9",
+  "Class 10",
+  "Class 11",
+  "Class 12",
+  "Dropper",
+  "Undergraduate",
+  "Graduate"
+];
+
 const DAILY_HOURS = [1, 1.5, 2, 3, 4];
 const TABS = {
   planner: "Backlog Planner",
@@ -61,7 +138,17 @@ async function api(action, body = {}) {
     },
     body: JSON.stringify(body)
   });
-  const json = await r.json();
+  const rawText = await r.text();
+  let json = {};
+  try {
+    json = JSON.parse(rawText);
+  } catch {
+    throw new Error(
+      r.status === 504
+        ? "Server took a bit long. Click the button once more—already fetched subjects load instantly!"
+        : "Server returned an unexpected response. Please try again."
+    );
+  }
   if (!r.ok) throw new Error(json.error || "Request failed");
   return json;
 }
@@ -108,8 +195,9 @@ export default function Page() {
           <div className="brand-pill">ExamPilot · AI Study Companion</div>
           <h1>Clear Your Backlog Without Falling Behind</h1>
           <p>
-            Built for JEE, NEET, MHT-CET, CUET & UPSC aspirants. Map your missed chapters, get a
-            realistic week-by-week schedule, and solve doubts anytime.
+            Built for CBSE (Class 9–12), JEE, NEET, MHT-CET, NDA, GATE, CLAT, UPSC & MPSC
+            aspirants. Map your missed chapters, get a week-by-week schedule, and solve doubts
+            anytime.
           </p>
           <div className="feature-list">
             <div>✓ Chapter-by-chapter backlog tracker with priority tags</div>
@@ -152,7 +240,7 @@ export default function Page() {
 
   if (!me) {
     return (
-      <div className="container" style={{ maxWidth: 540, paddingTop: 40 }}>
+      <div className="container" style={{ maxWidth: 580, paddingTop: 40 }}>
         <Join {...shared} />
         {toast}
       </div>
@@ -210,20 +298,28 @@ function Join({ run, busy, load }) {
     consent: false
   });
 
+  const handleSelectExam = ex => {
+    setForm({
+      ...form,
+      exam: ex,
+      level: EXAM_CATALOG[ex]?.defaultLevel || form.level
+    });
+  };
+
   return (
     <div className="card">
       <span className="section-step">Quick Setup</span>
       <h1>Welcome to ExamPilot</h1>
-      <p className="hint">Tell us your target exam and class so we can personalize your planner.</p>
+      <p className="hint">Select your CBSE class or target competitive/government exam.</p>
 
-      <label className="field-label">Target Exam Stream</label>
+      <label className="field-label">Select Exam / CBSE Class</label>
       <div className="pill-group">
-        {Object.keys(STREAMS).map(ex => (
+        {Object.keys(EXAM_CATALOG).map(ex => (
           <button
             type="button"
             key={ex}
             className={`pill ${form.exam === ex ? "selected" : ""}`}
-            onClick={() => setForm({ ...form, exam: ex })}
+            onClick={() => handleSelectExam(ex)}
           >
             {ex}
           </button>
@@ -287,9 +383,15 @@ function Join({ run, busy, load }) {
 }
 
 function BacklogPlanner({ me, run, busy, load, onPlanReady }) {
+  const initialExam = EXAM_CATALOG[me.exam] ? me.exam : "JEE";
   const defaultEnd = me.exam_date && me.exam_date > localDay() ? me.exam_date : localDay(90);
-  const [exam, setExam] = useState(me.exam || "JEE");
-  const [level, setLevel] = useState(me.level || "Class 11");
+
+  const [exam, setExam] = useState(initialExam);
+  const [level, setLevel] = useState(me.level || EXAM_CATALOG[initialExam].defaultLevel);
+  const [subjectsText, setSubjectsText] = useState(
+    [...new Set((me.chapters || []).map(c => c.subject))].join(", ") ||
+      EXAM_CATALOG[initialExam].subjects.join(", ")
+  );
   const [dailyHours, setDailyHours] = useState(me.hours || 2);
   const [startDate, setStartDate] = useState(me.plan?.startDate || localDay());
   const [endDate, setEndDate] = useState(defaultEnd);
@@ -298,13 +400,35 @@ function BacklogPlanner({ me, run, busy, load, onPlanReady }) {
   const [duringExam, setDuringExam] = useState("no_backlog");
   const [chapters, setChapters] = useState(me.chapters || []);
 
+  const chooseExam = ex => {
+    setExam(ex);
+    if (EXAM_CATALOG[ex]) {
+      setLevel(EXAM_CATALOG[ex].defaultLevel);
+      setSubjectsText(EXAM_CATALOG[ex].subjects.join(", "));
+    }
+  };
+
   const loadSyllabus = () =>
     run(async () => {
-      const subjectList = STREAMS[exam] || ["Physics", "Chemistry", "Maths"];
+      const subjectList = subjectsText
+        .split(",")
+        .map(s => s.trim())
+        .filter(Boolean);
+      if (!subjectList.length) {
+        throw new Error("Please enter at least one subject.");
+      }
+
+      // Fetch all subjects in parallel so Vercel never times out
+      const results = await Promise.all(
+        subjectList.map(async subject => {
+          const res = await api("chapters", { exam, level, subject });
+          return { subject, list: res.chapters || [] };
+        })
+      );
+
       const collected = [];
-      for (const subject of subjectList) {
-        const res = await api("chapters", { exam, level, subject });
-        for (const ch of res.chapters || []) {
+      for (const { subject, list } of results) {
+        for (const ch of list) {
           const existing = chapters.find(
             c => c.subject === subject && c.chapter === ch.name
           );
@@ -331,7 +455,6 @@ function BacklogPlanner({ me, run, busy, load, onPlanReady }) {
     );
   };
 
-  // Live Backlog Hours Calculation (Motion Logic)
   const backlogHours = Math.round(
     chapters.reduce((sum, c) => {
       if (c.tag === "School exam only") return sum;
@@ -364,7 +487,7 @@ function BacklogPlanner({ me, run, busy, load, onPlanReady }) {
   return (
     <>
       <div className="hero-banner">
-        <div className="step-tag">ExamPilot · AI Backlog Planner</div>
+        <div className="step-tag">ExamPilot · AI Backlog & Study Planner</div>
         <h1>Your preparation can still be saved.</h1>
         <p>
           Tell the planner what you missed. It builds a week-by-week plan to clear your backlog
@@ -374,35 +497,71 @@ function BacklogPlanner({ me, run, busy, load, onPlanReady }) {
 
       {/* STEP 1 */}
       <div className="card">
-        <span className="section-step">Step 1 · Schedule & Target</span>
-        <h2>Set your daily backlog time and target dates</h2>
+        <span className="section-step">Step 1 · Exam, Subjects & Schedule</span>
+        <h2>Choose your CBSE class or competitive/government exam</h2>
 
-        <label className="field-label">I am preparing for</label>
+        <label className="field-label">CBSE School Boards (Class 9–12)</label>
         <div className="pill-group">
-          {Object.keys(STREAMS).map(st => (
+          {["CBSE Class 9", "CBSE Class 10", "CBSE Class 11", "CBSE Class 12"].map(st => (
             <button
               type="button"
               key={st}
               className={`pill ${exam === st ? "selected" : ""}`}
-              onClick={() => setExam(st)}
+              onClick={() => chooseExam(st)}
             >
-              {st} ({STREAMS[st].slice(0, 3).map(s => s[0]).join("")})
+              {st}
             </button>
           ))}
         </div>
 
-        <label className="field-label">Current Class</label>
+        <label className="field-label">Competitive Entrance Exams</label>
         <div className="pill-group">
-          {LEVELS.map(lvl => (
+          {["JEE", "NEET", "MHT-CET", "CLAT", "GATE"].map(st => (
             <button
               type="button"
-              key={lvl}
-              className={`pill ${level === lvl ? "selected" : ""}`}
-              onClick={() => setLevel(lvl)}
+              key={st}
+              className={`pill ${exam === st ? "selected" : ""}`}
+              onClick={() => chooseExam(st)}
             >
-              {lvl}
+              {st}
             </button>
           ))}
+        </div>
+
+        <label className="field-label">Government & Defence Exams</label>
+        <div className="pill-group">
+          {["NDA", "UPSC", "MPSC"].map(st => (
+            <button
+              type="button"
+              key={st}
+              className={`pill ${exam === st ? "selected" : ""}`}
+              onClick={() => chooseExam(st)}
+            >
+              {st}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid-2" style={{ marginTop: 8 }}>
+          <div>
+            <label className="field-label">Current Class / Stage</label>
+            <select value={level} onChange={e => setLevel(e.target.value)}>
+              {LEVELS.map(lvl => (
+                <option key={lvl} value={lvl}>
+                  {lvl}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="field-label">Subjects (edit if needed, comma-separated)</label>
+            <input
+              type="text"
+              value={subjectsText}
+              onChange={e => setSubjectsText(e.target.value)}
+              placeholder="e.g. Physics, Chemistry, Mathematics"
+            />
+          </div>
         </div>
 
         <label className="field-label">Extra time for backlog every day (Monday to Saturday)</label>
@@ -444,7 +603,7 @@ function BacklogPlanner({ me, run, busy, load, onPlanReady }) {
 
         <div className="grid-3" style={{ marginTop: 4 }}>
           <div>
-            <label className="field-label">School exams from (optional)</label>
+            <label className="field-label">School / College exams from (optional)</label>
             <input
               type="date"
               value={examFrom}
@@ -452,7 +611,7 @@ function BacklogPlanner({ me, run, busy, load, onPlanReady }) {
             />
           </div>
           <div>
-            <label className="field-label">School exams to</label>
+            <label className="field-label">Exams to</label>
             <input
               type="date"
               value={examTo}
@@ -460,7 +619,7 @@ function BacklogPlanner({ me, run, busy, load, onPlanReady }) {
             />
           </div>
           <div>
-            <label className="field-label">During school exams</label>
+            <label className="field-label">During exams</label>
             <select
               value={duringExam}
               onChange={e => setDuringExam(e.target.value)}
@@ -490,7 +649,7 @@ function BacklogPlanner({ me, run, busy, load, onPlanReady }) {
         <span className="section-step">Step 2 · Chapter Status</span>
         <h2>Mark every chapter honestly</h2>
         <p className="hint">
-          <strong>Missed</strong> means your class has finished it and you have not.{" "}
+          <strong>Missed</strong> means your class/syllabus covered it and you have not.{" "}
           <strong>Not taught yet</strong> is not counted as backlog.
         </p>
 
@@ -672,7 +831,7 @@ function StudyPlan({ me, setMe, run, onEditBacklog, setMsg }) {
       <div className="card" style={{ textAlign: "center", padding: 36 }}>
         <h2>No Backlog Plan Generated Yet</h2>
         <p className="hint">
-          Select your stream, mark your missed or half-done chapters, and generate your custom
+          Select your exam, mark your missed or half-done chapters, and generate your custom
           week-by-week plan.
         </p>
         <button className="btn-primary" style={{ marginTop: 12 }} onClick={onEditBacklog}>
@@ -705,7 +864,9 @@ function StudyPlan({ me, setMe, run, onEditBacklog, setMsg }) {
       return s;
     }, 0)
   );
-  const pct = totalPlannedHours ? Math.min(100, Math.round((completedHours / totalPlannedHours) * 100)) : 0;
+  const pct = totalPlannedHours
+    ? Math.min(100, Math.round((completedHours / totalPlannedHours) * 100))
+    : 0;
 
   const markWeek = (wIdx, status) => {
     const updatedPlan = structuredClone(plan);
@@ -931,11 +1092,13 @@ function ChatPanel({ mode, run, busy, setMsg }) {
 
   return (
     <div className="card">
-      <span className="section-step">{isDoubt ? "Step-by-Step AI Tutor" : "24/7 Study & Stress Support"}</span>
+      <span className="section-step">
+        {isDoubt ? "Step-by-Step AI Tutor" : "24/7 Study & Stress Support"}
+      </span>
       <h2>{isDoubt ? "Doubt Solver Room" : "AI Mentor & Emotional Support"}</h2>
       <p className="hint">
         {isDoubt
-          ? "Type your Physics, Chemistry, Maths, or Biology question—or upload a clear photo for a step-by-step solution."
+          ? "Type any question from CBSE, JEE, NEET, MHT-CET, NDA, GATE, CLAT, UPSC, or MPSC—or upload a clear photo for a step-by-step solution."
           : "Feeling overwhelmed by backlog, mock test scores, or exam pressure? Share what is on your mind."}
       </p>
 
